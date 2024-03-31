@@ -17,7 +17,7 @@ func TestPageUpdate(t *testing.T) {
 	w["stock"] = stock
 	w["version"] = 2
 	updateSnake := NewUpdateSnake().Table("t1").Update(field).Where(w).BuildSql()
-	fmt.Println(updateSnake.lastSql)
-	fmt.Println(updateSnake.lastParams)
+	fmt.Println(updateSnake.GetSql())
+	fmt.Println(updateSnake.GetSqlParams())
 
 }

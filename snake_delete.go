@@ -5,6 +5,7 @@ type DeleteSnake struct {
 	where      map[string]interface{}
 	lastSql    string
 	lastParams []interface{}
+	isBuild    bool
 }
 
 func NewDeleteSnake() *DeleteSnake {
@@ -22,13 +23,14 @@ func (p *DeleteSnake) Where(where map[string]interface{}) *DeleteSnake {
 }
 
 func (p *DeleteSnake) BuildSql() *DeleteSnake {
+	p.isBuild = true
 	if p.table == "" {
 		panic("table error ")
 	}
 
 	var sql = "delete from  " +
 		p.table
-		//p.field +
+	//p.field +
 
 	if len(p.where) > 0 {
 		var whereSql string
@@ -48,4 +50,16 @@ func (p *DeleteSnake) BuildSql() *DeleteSnake {
 	p.lastSql = sql
 
 	return p
+}
+func (p *DeleteSnake) GetSql() string {
+	if !p.isBuild {
+		panic("sql not build")
+	}
+	return p.lastSql
+}
+func (p *DeleteSnake) GetSqlParams() []interface{} {
+	if !p.isBuild {
+		panic("sql not build")
+	}
+	return p.lastParams
 }

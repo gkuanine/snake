@@ -37,6 +37,7 @@ type QuerySnake struct {
 	offset     int
 	lastSql    string
 	lastParams []interface{}
+	isBuild    bool
 }
 
 func NewQuerySnake() *QuerySnake {
@@ -85,14 +86,21 @@ func (p *QuerySnake) Offset(offset int) *QuerySnake {
 	return p
 }
 func (p *QuerySnake) GetSql() string {
+	if !p.isBuild {
+		panic("sql not build")
+	}
 	return p.lastSql
 }
 func (p *QuerySnake) GetSqlParams() []interface{} {
+	if !p.isBuild {
+		panic("sql not build")
+	}
 	return p.lastParams
 }
 
 // select join where、group by、having、order by
 func (p *QuerySnake) BuildSql() *QuerySnake {
+	p.isBuild = true
 	var sql = "select " +
 		p.field + " from " +
 		p.table

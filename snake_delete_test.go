@@ -12,7 +12,7 @@ func TestPageDelete(t *testing.T) {
 	w["version"] = 2
 	w["name like "] = "%手机%"
 	updateSnake := NewDeleteSnake().Table("t1").Where(w).BuildSql()
-	fmt.Println(updateSnake.lastSql)
-	fmt.Println(updateSnake.lastParams)
+	fmt.Println(updateSnake.GetSql())
+	fmt.Println(updateSnake.GetSqlParams())
 
 }

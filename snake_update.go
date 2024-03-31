@@ -7,6 +7,7 @@ type UpdateSnake struct {
 	lastSql               string
 	lastUpdateFieldParams []interface{}
 	lastParams            []interface{}
+	isBuild               bool
 }
 
 func NewUpdateSnake() *UpdateSnake {
@@ -28,6 +29,7 @@ func (p *UpdateSnake) Where(where map[string]interface{}) *UpdateSnake {
 }
 
 func (p *UpdateSnake) BuildSql() *UpdateSnake {
+	p.isBuild = true
 	if p.table == "" {
 		panic("table error ")
 	}
@@ -63,4 +65,16 @@ func (p *UpdateSnake) BuildSql() *UpdateSnake {
 	p.lastSql = sql
 
 	return p
+}
+func (p *UpdateSnake) GetSql() string {
+	if !p.isBuild {
+		panic("sql not build")
+	}
+	return p.lastSql
+}
+func (p *UpdateSnake) GetSqlParams() []interface{} {
+	if !p.isBuild {
+		panic("sql not build")
+	}
+	return p.lastParams
 }
