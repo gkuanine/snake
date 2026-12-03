@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.0.14
+
+- Add `LeftJoinOnWhere` for parameterized filters inside a LEFT JOIN `ON` clause.
+- Let `LeftJoinOn` bind arguments in its `ON` expression.
+- Keep JOIN parameters ordered before outer WHERE parameters.
+
 ## v0.0.13
 
 - Add `BuildSqlE` methods that return validation errors while preserving the existing `BuildSql` fluent methods.

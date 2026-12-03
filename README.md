@@ -30,6 +30,34 @@ err = db.Raw(query.GetSql(), query.GetSqlParams()...).Scan(&devices).Error
 
 `Limit` 和 `Offset` 接受 `int`、`int64` 等 Go 整数类型。`LeftJoin` 可以接收完整的 JOIN 片段，也可以接收 `(table, onCondition)`；新代码建议用 `LeftJoinOn` 明确表达。
 
+## LEFT JOIN 的内部与外部条件
+
+```go
+query, err := snake.NewQuerySnake().
+	Select("d.id, d.name, e.title").
+	Table("device d").
+	LeftJoinOnWhere(
+		"event e",
+		"e.device_id = d.id",
+		map[string]interface{}{"e.status": 1},
+	).
+	Where(snake.Linker_AND, map[string]interface{}{"d.tenant_id": tenantID}).
+	BuildSqlE()
+```
+
+这会把 `e.status = ?` 放进 JOIN 的 `ON`，把 `d.tenant_id = ?` 放进外层 `WHERE`。右表条件放在 `ON` 时，仍会保留没有匹配活动的设备；若放进外层 `WHERE`，没有匹配活动的设备可能被过滤掉。只需要 ON 表达式时，也可以用 `LeftJoinOn(table, condition, args...)` 绑定参数。
+
+例如，若想保留所有 A，只把符合条件的 B 关联上：
+
+```sql
+SELECT * FROM a
+LEFT JOIN b ON a.x = b.x AND b.x > 1;
+```
+
+对只引用 B 的过滤条件，这与 `LEFT JOIN (SELECT * FROM b WHERE b.x > 1) b ON a.x = b.x` 语义相同。写成派生表不保证更快：优化器可能把派生表合并或下推过滤条件，具体取决于数据库、索引和数据分布。若写成 `LEFT JOIN b ON a.x = b.x WHERE b.x > 1`，没有匹配 B 的 A 行会被外层 `WHERE` 删除，结果通常等价于内连接，语义已经不同。
+
+条件放在 `ON` 或 `WHERE` 不会单独决定性能；执行计划、数据量和索引更关键。MySQL 可以合并派生表，也可以物化派生表，因此把 B 写成 `LEFT JOIN (SELECT ... WHERE ...)` 不保证更快。为 JOIN 关联列及常用过滤列建立合适索引，并用数据库的 `EXPLAIN ANALYZE` 检查实际查询计划。
+
 ## go-zero sqlx
 
 ```go

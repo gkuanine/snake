@@ -23,21 +23,27 @@ const (
 )
 
 type QuerySnake struct {
-	field      string
-	table      string
-	leftJoin   []string
-	where      []map[string]interface{}
-	whereType  WhereType
-	groupBy    []string
-	having     []string
-	order      []string
-	limit      int64
-	offset     int64
-	lastSql    string
-	lastParams []interface{}
-	isBuild    bool
-	limitErr   error
-	offsetErr  error
+	field       string
+	table       string
+	leftJoin    []joinClause
+	leftJoinErr error
+	where       []map[string]interface{}
+	whereType   WhereType
+	groupBy     []string
+	having      []string
+	order       []string
+	limit       int64
+	offset      int64
+	lastSql     string
+	lastParams  []interface{}
+	isBuild     bool
+	limitErr    error
+	offsetErr   error
+}
+
+type joinClause struct {
+	sql    string
+	params []interface{}
 }
 
 func NewQuerySnake() *QuerySnake {
@@ -62,16 +68,51 @@ func (p *QuerySnake) Table(table string) *QuerySnake {
 // LeftJoin accepts complete join fragments, or a table and ON condition pair.
 func (p *QuerySnake) LeftJoin(leftJoin ...string) *QuerySnake {
 	if len(leftJoin) == 2 && looksLikeJoinCondition(leftJoin[1]) {
-		p.leftJoin = []string{strings.TrimSpace(leftJoin[0]) + " on " + strings.TrimSpace(leftJoin[1])}
+		p.leftJoin = []joinClause{{sql: strings.TrimSpace(leftJoin[0]) + " on " + strings.TrimSpace(leftJoin[1])}}
 		return p
 	}
-	p.leftJoin = append([]string(nil), leftJoin...)
+	p.leftJoin = make([]joinClause, 0, len(leftJoin))
+	for _, join := range leftJoin {
+		p.leftJoin = append(p.leftJoin, joinClause{sql: join})
+	}
 	return p
 }
 
-// LeftJoinOn adds one LEFT JOIN using an explicit table and ON condition.
-func (p *QuerySnake) LeftJoinOn(table, condition string) *QuerySnake {
-	p.leftJoin = append(p.leftJoin, strings.TrimSpace(table)+" on "+strings.TrimSpace(condition))
+// LeftJoinOn adds a LEFT JOIN using an explicit table, ON condition, and
+// optional bound arguments for placeholders in the ON condition.
+func (p *QuerySnake) LeftJoinOn(table, condition string, args ...interface{}) *QuerySnake {
+	if strings.TrimSpace(table) == "" || strings.TrimSpace(condition) == "" {
+		p.leftJoinErr = fmt.Errorf("left join table and ON condition cannot be empty")
+		return p
+	}
+	p.leftJoin = append(p.leftJoin, joinClause{
+		sql:    strings.TrimSpace(table) + " on " + strings.TrimSpace(condition),
+		params: append([]interface{}(nil), args...),
+	})
+	return p
+}
+
+// LeftJoinOnWhere adds AND conditions to the JOIN's ON clause, preserving
+// unmatched rows from the left table. onArgs bind placeholders in onCondition.
+func (p *QuerySnake) LeftJoinOnWhere(table, onCondition string, conditions map[string]interface{}, onArgs ...interface{}) *QuerySnake {
+	if strings.TrimSpace(table) == "" || strings.TrimSpace(onCondition) == "" {
+		p.leftJoinErr = fmt.Errorf("left join table and ON condition cannot be empty")
+		return p
+	}
+
+	joinSQL := strings.TrimSpace(table) + " on (" + strings.TrimSpace(onCondition) + ")"
+	args := append([]interface{}(nil), onArgs...)
+	if len(conditions) > 0 {
+		conditionSQL, conditionArgs, err := BuildAndOrWhere(conditions, "and")
+		if err != nil {
+			p.leftJoinErr = err
+			return p
+		}
+		joinSQL += " and " + conditionSQL
+		args = append(args, conditionArgs...)
+	}
+
+	p.leftJoin = append(p.leftJoin, joinClause{sql: joinSQL, params: args})
 	return p
 }
 
@@ -171,6 +212,9 @@ func (p *QuerySnake) BuildSqlE() (*QuerySnake, error) {
 	if p.offsetErr != nil {
 		return nil, fmt.Errorf("invalid offset: %w", p.offsetErr)
 	}
+	if p.leftJoinErr != nil {
+		return nil, p.leftJoinErr
+	}
 	if strings.TrimSpace(p.field) == "" {
 		return nil, fmt.Errorf("select fields cannot be empty")
 	}
@@ -183,15 +227,16 @@ func (p *QuerySnake) BuildSqlE() (*QuerySnake, error) {
 	sql.WriteString(p.field)
 	sql.WriteString(" from ")
 	sql.WriteString(p.table)
+	var params []interface{}
 	for _, join := range p.leftJoin {
-		if strings.TrimSpace(join) == "" {
+		if strings.TrimSpace(join.sql) == "" {
 			return nil, fmt.Errorf("left join cannot be empty")
 		}
 		sql.WriteString(" left join ")
-		sql.WriteString(join)
+		sql.WriteString(join.sql)
+		params = append(params, join.params...)
 	}
 
-	var params []interface{}
 	if len(p.where) > 0 {
 		whereSQL, values, err := p.buildWhere()
 		if err != nil {
