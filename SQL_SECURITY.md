@@ -43,6 +43,27 @@ query, err := snake.NewQuerySnake().
 	BuildSqlE()
 ```
 
+## UNION 分支参数
+
+`Union` 和 `UnionAll` 接收独立的查询构造器。每个分支的条件值都会参数化，最终参数顺序与 SQL 中分支的先后顺序一致：根查询在前，后续分支依次排列。根查询的 `Order`、`Limit`、`Offset` 用于合并后的结果；不要把外部输入拼入任一分支的字段、表名或排序表达式。
+
+```go
+oldQuery := snake.NewQuerySnake().
+	Select("id, name").
+	From("device_archive").
+	Where(snake.Linker_AND, map[string]interface{}{"status": oldStatus})
+
+query, err := snake.NewQuerySnake().
+	Select("id, name").
+	From("device").
+	Where(snake.Linker_AND, map[string]interface{}{"status": currentStatus}).
+	UnionAll(oldQuery).
+	Order("id desc").
+	Limit(20).
+	Offset(0).
+	BuildSqlE()
+```
+
 不要使用 `fmt.Sprintf` 或字符串拼接把值插入 SQL：
 
 ```go

@@ -58,6 +58,29 @@ LEFT JOIN b ON a.x = b.x AND b.x > 1;
 
 条件放在 `ON` 或 `WHERE` 不会单独决定性能；执行计划、数据量和索引更关键。MySQL 可以合并派生表，也可以物化派生表，因此把 B 写成 `LEFT JOIN (SELECT ... WHERE ...)` 不保证更快。为 JOIN 关联列及常用过滤列建立合适索引，并用数据库的 `EXPLAIN ANALYZE` 检查实际查询计划。
 
+## UNION 与 UNION ALL
+
+多个查询分支可以用 `Union` 或 `UnionAll` 合并。所有分支必须返回相同数量、顺序兼容且类型兼容的列。每个分支可单独设置自己的 `Where`、`GroupBy` 和 `Having`；根查询上的 `Order`、`Limit`、`Offset` 会作用于合并后的结果。
+
+```go
+archiveQuery := snake.NewQuerySnake().
+	Select("id, name").
+	From("device_archive").
+	Where(snake.Linker_AND, map[string]interface{}{"status": status})
+
+query, err := snake.NewQuerySnake().
+	Select("id, name").
+	From("device").
+	Where(snake.Linker_AND, map[string]interface{}{"status": status}).
+	UnionAll(archiveQuery).
+	Order("id desc").
+	Limit(20).
+	Offset(0).
+	BuildSqlE()
+```
+
+`UnionAll` 保留重复行，通常用于不需要去重的分表或归档表合并；`Union` 由数据库按所选列组成的整行去除重复项，并非只按某个 ID 去重。排序和分页应放在根查询上，以便对合并后的整体结果生效。分支自己的 `Order`、`Limit`、`Offset` 放在该分支内部；分支排序通常要和分支分页一起使用，最终输出顺序仍应由根查询的 `Order` 指定。
+
 ## go-zero sqlx
 
 ```go
@@ -129,4 +152,4 @@ del, err := snake.NewDeleteSnake().
 
 ## 当前支持范围
 
-当前构造器覆盖常用的 SELECT、LEFT JOIN、条件、分组、排序、分页、UPDATE 和受保护的 DELETE。暂未提供 INSERT、UNION/UNION ALL、CTE 等专用构造方法；复杂或暂未支持的查询可使用数据库原生 SQL 接口，并按[安全说明](SQL_SECURITY.md)绑定参数。若后续出现跨分表或归档表查询等实际 UNION 需求，再增加 `Union` 和 `UnionAll` 会更合适。
+当前构造器覆盖常用的 SELECT、LEFT JOIN、条件、分组、排序、分页、UNION/UNION ALL、UPDATE 和受保护的 DELETE。暂未提供 INSERT、CTE 等专用构造方法；复杂或暂未支持的查询可使用数据库原生 SQL 接口，并按[安全说明](SQL_SECURITY.md)绑定参数。

@@ -29,12 +29,14 @@ const (
 	Linker_and_AND_or
 )
 
-// QuerySnake 通过链式 API 构造带参数的 SELECT 语句。
+// QuerySnake 通过链式 API 构造带参数的 SELECT 语句及 UNION 集合查询。
 type QuerySnake struct {
 	field       string
 	table       string
 	leftJoin    []joinClause
 	leftJoinErr error
+	unions      []unionClause
+	unionErr    error
 	where       []map[string]interface{}
 	whereType   WhereType
 	groupBy     []string
@@ -52,6 +54,11 @@ type QuerySnake struct {
 type joinClause struct {
 	sql    string
 	params []interface{}
+}
+
+type unionClause struct {
+	query *QuerySnake
+	all   bool
 }
 
 // NewQuerySnake 创建一个空的 SELECT 查询构造器。
@@ -152,6 +159,28 @@ func (p *QuerySnake) LeftJoinOnWhere(table, onCondition string, conditions map[s
 	return p
 }
 
+// Union 追加一个 UNION 分支，数据库会去除合并结果中的重复行。
+// query 中的字段数量、顺序和兼容类型应与当前查询一致；各分支自己的 Where、GroupBy、Having 作用于对应分支，根查询的 Order、Limit、Offset 作用于最终结果。
+func (p *QuerySnake) Union(query *QuerySnake) *QuerySnake {
+	return p.addUnion(query, false)
+}
+
+// UnionAll 追加一个 UNION ALL 分支，保留合并结果中的重复行。
+// query 中的字段数量、顺序和兼容类型应与当前查询一致；各分支自己的 Where、GroupBy、Having 作用于对应分支，根查询的 Order、Limit、Offset 作用于最终结果。
+func (p *QuerySnake) UnionAll(query *QuerySnake) *QuerySnake {
+	return p.addUnion(query, true)
+}
+
+// addUnion 保存一个集合操作分支；分支在最终构建 SQL 时递归构建。
+func (p *QuerySnake) addUnion(query *QuerySnake, all bool) *QuerySnake {
+	if query == nil {
+		p.unionErr = fmt.Errorf("UNION 分支不能为 nil")
+		return p
+	}
+	p.unions = append(p.unions, unionClause{query: query, all: all})
+	return p
+}
+
 // looksLikeJoinCondition 判断 value 是否像 LeftJoin 旧版双字符串用法中的 ON 条件。
 func looksLikeJoinCondition(value string) bool {
 	value = strings.ToLower(strings.TrimSpace(value))
@@ -233,7 +262,7 @@ func (p *QuerySnake) GetSqlParams() []interface{} {
 	return append([]interface{}(nil), p.lastParams...)
 }
 
-// BuildSql 构建 SELECT 语句并返回构造器，保留旧链式 API；查询无效时会 panic。需要处理构建错误时请使用 BuildSqlE。
+// BuildSql 构建 SELECT 或 UNION 语句并返回构造器，保留旧链式 API；查询无效时会 panic。需要处理构建错误时请使用 BuildSqlE。
 func (p *QuerySnake) BuildSql() *QuerySnake {
 	query, err := p.BuildSqlE()
 	if err != nil {
@@ -242,25 +271,90 @@ func (p *QuerySnake) BuildSql() *QuerySnake {
 	return query
 }
 
-// BuildSqlE 构建 SELECT 语句；参数或条件无效时返回错误，不会 panic。
+// BuildSqlE 构建 SELECT 或 UNION 语句；参数、分支或条件无效时返回错误，不会 panic。
 func (p *QuerySnake) BuildSqlE() (*QuerySnake, error) {
 	p.isBuild = false
 	p.lastSql = ""
 	p.lastParams = nil
+	sqlText, params, err := p.buildSQL()
+	if err != nil {
+		return nil, err
+	}
+	p.lastSql = sqlText
+	p.lastParams = params
+	p.isBuild = true
+	return p, nil
+}
+
+// buildSQL 构建当前查询及其 UNION 分支；作为分支时，本地排序和分页保留在括号内。
+func (p *QuerySnake) buildSQL() (string, []interface{}, error) {
+	return p.buildSQLWithSeen(make(map[*QuerySnake]bool))
+}
+
+// buildSQLWithSeen 检查并阻止 UNION 分支形成循环引用。
+func (p *QuerySnake) buildSQLWithSeen(seen map[*QuerySnake]bool) (string, []interface{}, error) {
+	if seen[p] {
+		return "", nil, fmt.Errorf("UNION 查询不能循环引用")
+	}
+	seen[p] = true
+	defer delete(seen, p)
+
+	if p.unionErr != nil {
+		return "", nil, p.unionErr
+	}
+	body, params, err := p.buildSelectBody()
+	if err != nil {
+		return "", nil, err
+	}
+
+	if len(p.unions) == 0 {
+		var sql strings.Builder
+		sql.WriteString(body)
+		p.appendOrderLimit(&sql)
+		return sql.String(), params, nil
+	}
+
+	var sql strings.Builder
+	sql.WriteByte('(')
+	sql.WriteString(body)
+	sql.WriteByte(')')
+	for i, union := range p.unions {
+		if union.query == nil {
+			return "", nil, fmt.Errorf("UNION 第 %d 个分支不能为 nil", i+1)
+		}
+		branchSQL, branchParams, buildErr := union.query.buildSQLWithSeen(seen)
+		if buildErr != nil {
+			return "", nil, fmt.Errorf("构建 UNION 第 %d 个分支失败: %w", i+1, buildErr)
+		}
+		sql.WriteString(" union")
+		if union.all {
+			sql.WriteString(" all")
+		}
+		sql.WriteString(" (")
+		sql.WriteString(branchSQL)
+		sql.WriteByte(')')
+		params = append(params, branchParams...)
+	}
+	p.appendOrderLimit(&sql)
+	return sql.String(), params, nil
+}
+
+// buildSelectBody 构建 SELECT 到 HAVING 子句；排序和分页由 buildSQL 追加。
+func (p *QuerySnake) buildSelectBody() (string, []interface{}, error) {
 	if p.limitErr != nil {
-		return nil, fmt.Errorf("invalid limit: %w", p.limitErr)
+		return "", nil, fmt.Errorf("invalid limit: %w", p.limitErr)
 	}
 	if p.offsetErr != nil {
-		return nil, fmt.Errorf("invalid offset: %w", p.offsetErr)
+		return "", nil, fmt.Errorf("invalid offset: %w", p.offsetErr)
 	}
 	if p.leftJoinErr != nil {
-		return nil, p.leftJoinErr
+		return "", nil, p.leftJoinErr
 	}
 	if strings.TrimSpace(p.field) == "" {
-		return nil, fmt.Errorf("select fields cannot be empty")
+		return "", nil, fmt.Errorf("select fields cannot be empty")
 	}
 	if strings.TrimSpace(p.table) == "" {
-		return nil, fmt.Errorf("table cannot be empty")
+		return "", nil, fmt.Errorf("table cannot be empty")
 	}
 
 	var sql strings.Builder
@@ -271,7 +365,7 @@ func (p *QuerySnake) BuildSqlE() (*QuerySnake, error) {
 	var params []interface{}
 	for _, join := range p.leftJoin {
 		if strings.TrimSpace(join.sql) == "" {
-			return nil, fmt.Errorf("left join cannot be empty")
+			return "", nil, fmt.Errorf("left join cannot be empty")
 		}
 		sql.WriteString(" left join ")
 		sql.WriteString(join.sql)
@@ -281,7 +375,7 @@ func (p *QuerySnake) BuildSqlE() (*QuerySnake, error) {
 	if len(p.where) > 0 {
 		whereSQL, values, err := p.buildWhere()
 		if err != nil {
-			return nil, err
+			return "", nil, err
 		}
 		sql.WriteString(" where ")
 		sql.WriteString(whereSQL)
@@ -296,6 +390,11 @@ func (p *QuerySnake) BuildSqlE() (*QuerySnake, error) {
 		sql.WriteString(" having ")
 		sql.WriteString(strings.Join(p.having, " AND "))
 	}
+	return sql.String(), params, nil
+}
+
+// appendOrderLimit 在 SQL 末尾追加 ORDER BY 和 LIMIT；UNION 根查询调用时作用于合并结果。
+func (p *QuerySnake) appendOrderLimit(sql *strings.Builder) {
 	if len(p.order) > 0 {
 		sql.WriteString(" order by ")
 		sql.WriteString(strings.Join(p.order, ", "))
@@ -305,13 +404,8 @@ func (p *QuerySnake) BuildSqlE() (*QuerySnake, error) {
 		if offset < 0 {
 			offset = 0
 		}
-		fmt.Fprintf(&sql, " limit %d,%d", offset, p.limit)
+		fmt.Fprintf(sql, " limit %d,%d", offset, p.limit)
 	}
-
-	p.lastSql = sql.String()
-	p.lastParams = params
-	p.isBuild = true
-	return p, nil
 }
 
 // buildWhere 根据 whereType 构建外层 WHERE 表达式。

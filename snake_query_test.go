@@ -39,6 +39,45 @@ func TestLeftJoinLegacyAndBoundArguments(t *testing.T) {
 	}
 }
 
+func TestUnionAllWithOuterOrderAndPagination(t *testing.T) {
+	query, err := NewQuerySnake().
+		Select("id, name").
+		From("device").
+		Where(Linker_AND, map[string]interface{}{"status": 1}).
+		UnionAll(NewQuerySnake().
+			Select("id, name").
+			From("device_archive").
+			Where(Linker_AND, map[string]interface{}{"status": 2})).
+		Order("id desc").
+		Limit(10).
+		Offset(20).
+		BuildSqlE()
+	if err != nil {
+		t.Fatalf("build UNION ALL query: %v", err)
+	}
+
+	if got, want := query.GetSql(), "(select id, name from device where (status = ?)) union all (select id, name from device_archive where (status = ?)) order by id desc limit 20,10"; got != want {
+		t.Fatalf("UNION ALL SQL = %q, want %q", got, want)
+	}
+	if got, want := query.GetSqlParams(), []interface{}{int64(1), int64(2)}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("UNION ALL params = %#v, want %#v", got, want)
+	}
+}
+
+func TestUnionRemovesDuplicatesInSQL(t *testing.T) {
+	query, err := NewQuerySnake().
+		Select("id").
+		From("device").
+		Union(NewQuerySnake().Select("id").From("device_archive")).
+		BuildSqlE()
+	if err != nil {
+		t.Fatalf("build UNION query: %v", err)
+	}
+	if got, want := query.GetSql(), "(select id from device) union (select id from device_archive)"; got != want {
+		t.Fatalf("UNION SQL = %q, want %q", got, want)
+	}
+}
+
 func TestPageAnd(t *testing.T) {
 	var userId = 1
 	var status = 2

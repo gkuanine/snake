@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.0
+
+- 新增 `Union` 和 `UnionAll`，支持合并 SELECT 分支并按分支顺序绑定参数。
+- UNION 根查询的 `Order`、`Limit`、`Offset` 用于排序和分页合并后的结果。
+- 增加 UNION 的使用示例、重复行语义和参数安全说明。
+
 ## v1.0.0
 
 - 为公开构造器、方法和 SQL 辅助函数补充中文说明，并新增独立的 [SQL 安全使用说明](SQL_SECURITY.md)。
