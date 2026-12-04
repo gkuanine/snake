@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// DeleteSnake 通过链式 API 构造受行数约束的 DELETE 语句。
+// DeleteSnake 通过链式 API 构造受行数约束的 DELETE 语句。构造器有可变状态，不支持多个 goroutine 共享；每次删除应创建独立实例。
 type DeleteSnake struct {
 	table      string
 	where      map[string]interface{}
@@ -111,10 +111,10 @@ func (p *DeleteSnake) GetSql() string {
 	return p.lastSql
 }
 
-// GetSqlParams 返回最近一次成功构建的绑定参数副本。BuildSql 或 BuildSqlE 尚未成功时会 panic。
+// GetSqlParams 返回最近一次成功构建的绑定参数副本，并复制其中的 []byte 值。BuildSql 或 BuildSqlE 尚未成功时会 panic。
 func (p *DeleteSnake) GetSqlParams() []interface{} {
 	if !p.isBuild {
 		panic("sql not build; call BuildSql or BuildSqlE first")
 	}
-	return append([]interface{}(nil), p.lastParams...)
+	return copySQLParams(p.lastParams)
 }

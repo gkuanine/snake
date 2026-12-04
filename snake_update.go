@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// UpdateSnake 通过链式 API 构造带参数的 UPDATE 语句。
+// UpdateSnake 通过链式 API 构造带参数的 UPDATE 语句。构造器有可变状态，不支持多个 goroutine 共享；每次更新应创建独立实例。
 type UpdateSnake struct {
 	table      string
 	field      map[string]interface{}
@@ -83,10 +83,10 @@ func (p *UpdateSnake) GetSql() string {
 	return p.lastSql
 }
 
-// GetSqlParams 返回最近一次成功构建的绑定参数副本。BuildSql 或 BuildSqlE 尚未成功时会 panic。
+// GetSqlParams 返回最近一次成功构建的绑定参数副本，并复制其中的 []byte 值。BuildSql 或 BuildSqlE 尚未成功时会 panic。
 func (p *UpdateSnake) GetSqlParams() []interface{} {
 	if !p.isBuild {
 		panic("sql not build; call BuildSql or BuildSqlE first")
 	}
-	return append([]interface{}(nil), p.lastParams...)
+	return copySQLParams(p.lastParams)
 }

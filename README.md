@@ -153,3 +153,9 @@ del, err := snake.NewDeleteSnake().
 ## 当前支持范围
 
 当前构造器覆盖常用的 SELECT、LEFT JOIN、条件、分组、排序、分页、UNION/UNION ALL、UPDATE 和受保护的 DELETE。暂未提供 INSERT、CTE 等专用构造方法；复杂或暂未支持的查询可使用数据库原生 SQL 接口，并按[安全说明](SQL_SECURITY.md)绑定参数。
+
+## 并发与生命周期
+
+查询、更新、删除构造器都是可变对象，**不能在多个 goroutine 间共享后同时调用或构建**。在每个请求或每条 SQL 的作用域内创建独立构造器；构建完成后，将 SQL 和参数交给数据库执行。`BuildAndOrWhere` 可被并发调用读取同一个只读 map，但调用期间不能修改该 map。
+
+当前实现没有启动后台 goroutine，也没有全局缓存、连接池或 finalizer。构造器会保留 SQL、参数和查询分支，直到构造器本身可被 GC 回收；不要把已构建的 builder 长期放在全局变量或缓存里复用。重复构建、并发构造器压力测试和 `-benchmem` 基准见 `snake_concurrency_test.go`。

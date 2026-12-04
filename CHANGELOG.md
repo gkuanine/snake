@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.1
+
+- 构建和读取参数时复制 `[]byte`，避免调用方与 builder 意外共享底层数组。
+- 明确查询、更新、删除 builder 不支持跨 goroutine 共享，并补充并发读取、重复构建和循环 UNION 用例。
+- 增加 SELECT 与 UNION ALL 的 `-benchmem` 基准。
+
 ## v1.1.0
 
 - 新增 `Union` 和 `UnionAll`，支持合并 SELECT 分支并按分支顺序绑定参数。

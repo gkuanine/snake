@@ -29,7 +29,7 @@ const (
 	Linker_and_AND_or
 )
 
-// QuerySnake 通过链式 API 构造带参数的 SELECT 语句及 UNION 集合查询。
+// QuerySnake 通过链式 API 构造带参数的 SELECT 语句及 UNION 集合查询。构造器有可变状态，不支持多个 goroutine 共享；每次查询应创建独立实例。
 type QuerySnake struct {
 	field       string
 	table       string
@@ -106,7 +106,7 @@ func (p *QuerySnake) LeftJoin(leftJoin ...interface{}) *QuerySnake {
 		if conditionIsString && strings.Contains(condition, "?") {
 			p.leftJoin = append(p.leftJoin, joinClause{
 				sql:    strings.TrimSpace(table) + " on " + strings.TrimSpace(condition),
-				params: append([]interface{}(nil), leftJoin[2:]...),
+				params: copySQLParams(leftJoin[2:]),
 			})
 			return p
 		}
@@ -144,7 +144,7 @@ func (p *QuerySnake) LeftJoinOnWhere(table, onCondition string, conditions map[s
 	}
 
 	joinSQL := strings.TrimSpace(table) + " on (" + strings.TrimSpace(onCondition) + ")"
-	args := append([]interface{}(nil), onArgs...)
+	args := copySQLParams(onArgs)
 	if len(conditions) > 0 {
 		conditionSQL, conditionArgs, err := BuildAndOrWhere(conditions, "and")
 		if err != nil {
@@ -254,12 +254,12 @@ func (p *QuerySnake) GetSql() string {
 	return p.lastSql
 }
 
-// GetSqlParams 返回最近一次成功构建的绑定参数副本。BuildSql 或 BuildSqlE 尚未成功时会 panic。
+// GetSqlParams 返回最近一次成功构建的绑定参数副本，并复制其中的 []byte 值。BuildSql 或 BuildSqlE 尚未成功时会 panic。
 func (p *QuerySnake) GetSqlParams() []interface{} {
 	if !p.isBuild {
 		panic("sql not build; call BuildSql or BuildSqlE first")
 	}
-	return append([]interface{}(nil), p.lastParams...)
+	return copySQLParams(p.lastParams)
 }
 
 // BuildSql 构建 SELECT 或 UNION 语句并返回构造器，保留旧链式 API；查询无效时会 panic。需要处理构建错误时请使用 BuildSqlE。
