@@ -8,8 +8,19 @@ import (
 	"strings"
 )
 
+// RawSQL 表示调用方明确选择直接嵌入 SQL 的表达式。
+// 默认应将值作为绑定参数；仅当需要数据库表达式或调用方承担 SQL 注入风险时使用 UnsafeSQL。
+type RawSQL string
+
+// UnsafeSQL 显式标记一段不做参数绑定的 SQL 表达式。
+// 表达式会原样拼入 SQL，严禁包含来自请求、设备上报或其他不可信来源的内容。
+func UnsafeSQL(expression string) RawSQL {
+	return RawSQL(expression)
+}
+
 // BuildAndOrWhere 根据条件 map 构造 SQL 表达式和绑定参数。andOr 只能是 "and" 或
-// "or"；map 的 key 是列名，可选地附带受支持的操作符，value 会作为参数绑定。
+// "or"；map 的 key 是列名，可选地附带受支持的操作符，普通 value 会作为参数绑定。
+// 只有显式使用 UnsafeSQL(value) 时，value 才会作为原始 SQL 表达式嵌入。
 // 不要把不可信输入用作 key；调用期间也不要并发修改该 map。
 func BuildAndOrWhere(where map[string]interface{}, andOr string) (whereSQL string, vals []interface{}, err error) {
 	joiner := strings.ToLower(strings.TrimSpace(andOr))
@@ -57,6 +68,14 @@ func BuildAndOrWhere(where map[string]interface{}, andOr string) (whereSQL strin
 
 		switch operator {
 		case "=", "!=", "<>", ">", ">=", "<", "<=", "like":
+			if raw, ok := value.(RawSQL); ok {
+				expression := strings.TrimSpace(string(raw))
+				if expression == "" {
+					return "", nil, fmt.Errorf("raw SQL expression for %q cannot be empty", rawKey)
+				}
+				conditions = append(conditions, column+" "+operator+" "+expression)
+				continue
+			}
 			converted, convertErr := convertSQLValue(value)
 			if convertErr != nil {
 				return "", nil, fmt.Errorf("invalid value for %q: %w", rawKey, convertErr)
@@ -83,6 +102,13 @@ func BuildAndOrWhere(where map[string]interface{}, andOr string) (whereSQL strin
 func buildInCondition(column string, value interface{}) (string, []interface{}, error) {
 	if value == nil {
 		return "", nil, fmt.Errorf("value cannot be nil")
+	}
+	if raw, ok := value.(RawSQL); ok {
+		expression := strings.TrimSpace(string(raw))
+		if expression == "" {
+			return "", nil, fmt.Errorf("raw SQL expression cannot be empty")
+		}
+		return column + " IN " + expression, nil, nil
 	}
 
 	reflected := reflect.ValueOf(value)
@@ -151,7 +177,8 @@ func copySQLParams(params []interface{}) []interface{} {
 }
 
 // BuildUpdateField 根据 field 构造 UPDATE 的 SET 子句和绑定参数。字段名会直接作为
-// SQL 片段插入，不要使用不可信输入；IsNull 会被生成为 SQL NULL。
+// SQL 片段插入，不要使用不可信输入；IsNull 会被生成为 SQL NULL；普通字段值会绑定参数。
+// 只有显式使用 UnsafeSQL(value) 时，字段值才会作为原始 SQL 表达式嵌入。
 func BuildUpdateField(field map[string]interface{}) (fieldSQL string, vals []interface{}, err error) {
 	if len(field) == 0 {
 		return "", nil, fmt.Errorf("update fields cannot be empty")
@@ -174,6 +201,14 @@ func BuildUpdateField(field map[string]interface{}) (fieldSQL string, vals []int
 				return "", nil, fmt.Errorf("unsupported NULL update value for %q", key)
 			}
 			assignments = append(assignments, key+" = NULL")
+			continue
+		}
+		if raw, ok := value.(RawSQL); ok {
+			expression := strings.TrimSpace(string(raw))
+			if expression == "" {
+				return "", nil, fmt.Errorf("raw SQL expression for update field %q cannot be empty", key)
+			}
+			assignments = append(assignments, key+" = "+expression)
 			continue
 		}
 

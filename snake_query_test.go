@@ -1,7 +1,6 @@
 package snake
 
 import (
-	"fmt"
 	"reflect"
 	"testing"
 )
@@ -97,16 +96,12 @@ func TestPageAnd(t *testing.T) {
 		Limit(pageSize).
 		Offset(pageSize * (pageNumber - 1)).
 		BuildSql()
-	var sql = querySnake.GetSql()
-	var sqlParams = querySnake.GetSqlParams()
-	fmt.Println(sql)
-	fmt.Println(sqlParams)
-	/**
-	select count(1) from table1 t1 left join table2  t2 on t2.id = t1.order_id where t1.title like ? and t2.user_id=? and t2.status=? order by t1.id desc limit 10 , 10
-	%nice%
-	1
-	2
-	*/
+	if got, want := querySnake.GetSql(), "select count(1) from table1 t1 left join table2  t2 on t2.id = t1.order_id where (t1.title like ? and t2.status = ? and t2.user_id = ?) order by t1.id desc limit 20,10"; got != want {
+		t.Fatalf("SQL = %q, want %q", got, want)
+	}
+	if got, want := querySnake.GetSqlParams(), []interface{}{"%nice%", int64(2), int64(1)}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("params = %#v, want %#v", got, want)
+	}
 
 }
 
@@ -129,15 +124,12 @@ func TestPageOr(t *testing.T) {
 		Limit(pageSize).
 		Offset(pageSize * (pageNumber - 1)).
 		BuildSql()
-	var sql = querySnake.GetSql()
-	var sqlParams = querySnake.GetSqlParams()
-	fmt.Println(sql)
-	fmt.Println(sqlParams)
-	/**
-	select count(1) from table1 t1 left join table2  t2 on t2.id = t1.order_id where t2.user_id=? or t2.status=? order by t1.id desc limit 10 , 10
-	12
-	2
-	*/
+	if got, want := querySnake.GetSql(), "select count(1) from table1 t1 left join table2  t2 on t2.id = t1.order_id where (t2.status = ? or t2.user_id = ?) order by t1.id desc limit 10,10"; got != want {
+		t.Fatalf("SQL = %q, want %q", got, want)
+	}
+	if got, want := querySnake.GetSqlParams(), []interface{}{int64(2), int64(12)}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("params = %#v, want %#v", got, want)
+	}
 
 }
 func TestPage_or_And_or(t *testing.T) {
@@ -162,31 +154,12 @@ func TestPage_or_And_or(t *testing.T) {
 		Limit(pageSize).
 		Offset(pageSize * (pageNumber - 1)).
 		BuildSql()
-	var sql = querySnake.GetSql()
-	var sqlParams = querySnake.GetSqlParams()
-	fmt.Println(sql)
-	fmt.Println(sqlParams)
-	/**
-	SELECT
-		count( 1 )
-	FROM
-		table1 t1
-		LEFT JOIN table2 t2 ON t2.id = t1.order_id
-	WHERE
-		( t2.user_id =? Linker_OR t2.STATUS =? )
-		AND ( t2.user_id =? Linker_OR t2.STATUS =? )
-		AND ( t2.user_id =? Linker_OR t2.STATUS =? )
-	ORDER BY
-		t1.id DESC
-		LIMIT 10,
-		10
-	0
-	2
-	1
-	2
-	2
-	2
-	*/
+	if got, want := querySnake.GetSql(), "select count(1) from table1 t1 left join table2  t2 on t2.id = t1.order_id where (t2.status = ? or t2.user_id = ?) and (t2.status = ? or t2.user_id = ?) and (t2.status = ? or t2.user_id = ?) order by t1.id desc limit 10,10"; got != want {
+		t.Fatalf("SQL = %q, want %q", got, want)
+	}
+	if got, want := querySnake.GetSqlParams(), []interface{}{int64(2), int64(0), int64(2), int64(1), int64(2), int64(2)}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("params = %#v, want %#v", got, want)
+	}
 
 }
 
@@ -212,30 +185,11 @@ func TestPage_and_AND_or(t *testing.T) {
 		Limit(pageSize).
 		Offset(pageSize * (pageNumber - 1)).
 		BuildSql()
-	var sql = querySnake.GetSql()
-	var sqlParams = querySnake.GetSqlParams()
-	fmt.Println(sql)
-	fmt.Println(sqlParams)
-	/**
-	SELECT
-		count( 1 )
-	FROM
-		table1 t1
-		LEFT JOIN table2 t2 ON t2.id = t1.order_id
-	WHERE
-		( t2.user_id =?  OR t2.STATUS =? )
-		 AND ( t2.user_id =?  OR t2.STATUS =? )
-		 AND ( t2.user_id =?  OR t2.STATUS =? )
-	ORDER BY
-		t1.id DESC
-		LIMIT 10,
-		10
-	0
-	2
-	1
-	2
-	2
-	2
-	*/
+	if got, want := querySnake.GetSql(), "select count(1) from table1 t1 left join table2  t2 on t2.id = t1.order_id where (t2.status = ? and t2.user_id = ?) and (t2.status = ? or t2.user_id = ?) order by t1.id desc limit 10,10"; got != want {
+		t.Fatalf("SQL = %q, want %q", got, want)
+	}
+	if got, want := querySnake.GetSqlParams(), []interface{}{int64(2), int64(0), int64(2), int64(1)}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("params = %#v, want %#v", got, want)
+	}
 
 }

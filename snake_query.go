@@ -104,6 +104,10 @@ func (p *QuerySnake) LeftJoin(leftJoin ...interface{}) *QuerySnake {
 	if len(leftJoin) >= 3 && tableIsString {
 		condition, conditionIsString := leftJoin[1].(string)
 		if conditionIsString && strings.Contains(condition, "?") {
+			if strings.TrimSpace(table) == "" {
+				p.leftJoinErr = fmt.Errorf("left join table cannot be empty")
+				return p
+			}
 			p.leftJoin = append(p.leftJoin, joinClause{
 				sql:    strings.TrimSpace(table) + " on " + strings.TrimSpace(condition),
 				params: copySQLParams(leftJoin[2:]),
@@ -123,6 +127,10 @@ func (p *QuerySnake) LeftJoin(leftJoin ...interface{}) *QuerySnake {
 	}
 
 	if len(fragments) == 2 && looksLikeJoinCondition(fragments[1]) {
+		if strings.TrimSpace(fragments[0]) == "" {
+			p.leftJoinErr = fmt.Errorf("left join table cannot be empty")
+			return p
+		}
 		p.leftJoin = []joinClause{{sql: strings.TrimSpace(fragments[0]) + " on " + strings.TrimSpace(fragments[1])}}
 		return p
 	}

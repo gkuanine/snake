@@ -8,6 +8,20 @@
 2. **表名、列名、排序方向等 SQL 标识符不能用 `?` 绑定。** 必须来自代码常量，或先通过严格白名单映射为固定片段。
 3. **执行时同时传入 SQL 和参数。** 使用 `GetSql()` 与 `GetSqlParams()` 调用数据库接口，不要把参数自行替换进 SQL。
 
+默认的 `Where`、`Update` 和 `Delete` value 都会绑定为参数。需要显式插入数据库表达式时，可以将值包成 `snake.UnsafeSQL("...")`；这会跳过参数绑定，表达式会直接进入 SQL。只传入代码中固定的表达式，绝不能包裹请求参数、设备数据或配置输入。
+
+```go
+query, err := snake.NewQuerySnake().
+	Select("id").
+	From("device").
+	Where(snake.Linker_AND, map[string]interface{}{
+		"updated_at >": snake.UnsafeSQL("CURRENT_TIMESTAMP - INTERVAL 1 DAY"),
+	}).
+	BuildSqlE()
+```
+
+上例中的表达式不会出现在 `GetSqlParams()` 中。`UnsafeSQL` 适用于条件右侧表达式、`IN` 的完整右侧表达式以及 `Update` 字段值；空表达式会由构造器报错。该 API 名称刻意提示风险。通用库不自行写标准输出或全局日志；应用若允许此用法，应在调用点通过项目日志记录功能开警告，并且不要把密码、令牌或个人信息写入日志。
+
 绑定参数只能保护“值”，不能保护 SQL 结构。把不可信字符串放进 `Select`、`Table`、`LeftJoin`、`GroupBy`、`Having`、`Order` 或条件 map 的 key，仍然可能造成 SQL 注入。
 
 ## 安全绑定值
@@ -91,6 +105,7 @@ query, err := snake.NewQuerySnake().
 - `GroupBy`、`Having`、`Order` 的表达式
 - `Where`、`Update`、`Delete` 条件 map 的 key
 - `Update` 的字段名
+- `UnsafeSQL(...)` 的表达式（该 API 会有意绕开绑定参数）
 
 例如，不能直接把请求中的排序字段传给 `Order`：
 
