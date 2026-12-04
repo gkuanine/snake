@@ -1,6 +1,6 @@
 # snake
 
-`snake` 是一个轻量的 Go SQL 构造器，返回 SQL 字符串和绑定参数。它可以配合 GORM 的 `Raw` 使用，也可以配合 go-zero 的 `sqlx.SqlConn` 使用。
+`snake` 是一个轻量的 Go SQL 构造器，返回 SQL 字符串和绑定参数。它可以配合 GORM 的 `Raw` 使用，也可以配合 go-zero 的 `sqlx.SqlConn` 使用。SQL 片段与绑定参数的安全使用方式见[《SQL 安全使用说明》](SQL_SECURITY.md)。
 
 ## 查询
 
@@ -13,8 +13,8 @@ where := map[string]interface{}{
 
 query, err := snake.NewQuerySnake().
 	Select("d.id, d.name, e.name as event_name").
-	Table("device d").
-	LeftJoinOn("event e", "e.id = d.event_id").
+	From("device d").
+	LeftJoin("event e", "e.id = d.event_id").
 	Where(snake.Linker_AND, where).
 	Order("d.id desc").
 	Limit(pageSize).
@@ -28,14 +28,14 @@ var devices []Device
 err = db.Raw(query.GetSql(), query.GetSqlParams()...).Scan(&devices).Error
 ```
 
-`Limit` 和 `Offset` 接受 `int`、`int64` 等 Go 整数类型。`LeftJoin` 可以接收完整的 JOIN 片段，也可以接收 `(table, onCondition)`；新代码建议用 `LeftJoinOn` 明确表达。
+`Limit` 和 `Offset` 接受 `int`、`int64` 等 Go 整数类型。`QuerySnake` 新代码建议使用 `From()` 表达 SELECT 的 FROM 子句；原 `Table()` 仍兼容。`LeftJoin` 支持旧的两个字符串用法，也支持将 ON 条件参数化，例如 `LeftJoin("event e", "e.device_id = d.id AND e.status = ?", status)`。`LeftJoinOn` 已移除，旧调用请按此格式迁移。
 
 ## LEFT JOIN 的内部与外部条件
 
 ```go
 query, err := snake.NewQuerySnake().
 	Select("d.id, d.name, e.title").
-	Table("device d").
+	From("device d").
 	LeftJoinOnWhere(
 		"event e",
 		"e.device_id = d.id",
@@ -45,7 +45,7 @@ query, err := snake.NewQuerySnake().
 	BuildSqlE()
 ```
 
-这会把 `e.status = ?` 放进 JOIN 的 `ON`，把 `d.tenant_id = ?` 放进外层 `WHERE`。右表条件放在 `ON` 时，仍会保留没有匹配活动的设备；若放进外层 `WHERE`，没有匹配活动的设备可能被过滤掉。只需要 ON 表达式时，也可以用 `LeftJoinOn(table, condition, args...)` 绑定参数。
+这会把 `e.status = ?` 放进 JOIN 的 `ON`，把 `d.tenant_id = ?` 放进外层 `WHERE`。右表条件放在 `ON` 时，仍会保留没有匹配活动的设备；若放进外层 `WHERE`，没有匹配活动的设备可能被过滤掉。简单参数化 ON 条件可直接使用 `LeftJoin(table, condition, args...)`。
 
 例如，若想保留所有 A，只把符合条件的 B 关联上：
 
@@ -63,7 +63,7 @@ LEFT JOIN b ON a.x = b.x AND b.x > 1;
 ```go
 query, err := snake.NewQuerySnake().
 	Select("id, name, status").
-	Table("device").
+	From("device").
 	Where(snake.Linker_AND, map[string]interface{}{"tenant_id": tenantID}).
 	BuildSqlE()
 if err != nil {
@@ -82,13 +82,13 @@ err = conn.QueryRowsCtx(ctx, &devices, query.GetSql(), query.GetSqlParams()...)
 ids := []int64{1, 2, 3}
 query, err := snake.NewQuerySnake().
 	Select("id, name").
-	Table("device").
+	From("device").
 	Where(snake.Linker_AND, map[string]interface{}{"id in": ids}).
 	BuildSqlE()
 if err != nil {
 	return err
 }
-// query.GetSql() is safe to pass to QueryRowsCtx or GORM Raw.
+// query.GetSql() 和 query.GetSqlParams() 可传入 QueryRowsCtx 或 GORM Raw 执行。
 ```
 
 ```go
@@ -126,3 +126,7 @@ del, err := snake.NewDeleteSnake().
 表名、字段、JOIN、排序、分组、HAVING 和条件 map 的 key 都是 SQL 片段，必须来自代码常量或可信白名单，不能直接使用用户输入。条件 map 的 value 才会作为绑定参数处理。
 
 当前分页和删除行数限制使用 MySQL 语法；其他数据库方言需自行确认兼容性。
+
+## 当前支持范围
+
+当前构造器覆盖常用的 SELECT、LEFT JOIN、条件、分组、排序、分页、UPDATE 和受保护的 DELETE。暂未提供 INSERT、UNION/UNION ALL、CTE 等专用构造方法；复杂或暂未支持的查询可使用数据库原生 SQL 接口，并按[安全说明](SQL_SECURITY.md)绑定参数。若后续出现跨分表或归档表查询等实际 UNION 需求，再增加 `Union` 和 `UnionAll` 会更合适。

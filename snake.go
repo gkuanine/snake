@@ -8,9 +8,9 @@ import (
 	"strings"
 )
 
-// BuildAndOrWhere builds a parameterized WHERE expression from a map.
-// Map keys are SQL fragments (a column name, optionally followed by an
-// operator), so callers must not populate them with untrusted input.
+// BuildAndOrWhere 根据条件 map 构造 SQL 表达式和绑定参数。andOr 只能是 "and" 或
+// "or"；map 的 key 是列名，可选地附带受支持的操作符，value 会作为参数绑定。
+// 不要把不可信输入用作 key。
 func BuildAndOrWhere(where map[string]interface{}, andOr string) (whereSQL string, vals []interface{}, err error) {
 	joiner := strings.ToLower(strings.TrimSpace(andOr))
 	if joiner != "and" && joiner != "or" {
@@ -78,6 +78,8 @@ func BuildAndOrWhere(where map[string]interface{}, andOr string) (whereSQL strin
 	return "(" + strings.Join(conditions, " "+joiner+" ") + ")", vals, nil
 }
 
+// buildInCondition 构造带参数的 IN 表达式。切片和数组会展开为多个占位符；空切片
+// 会生成 IN (NULL)。
 func buildInCondition(column string, value interface{}) (string, []interface{}, error) {
 	if value == nil {
 		return "", nil, fmt.Errorf("value cannot be nil")
@@ -112,11 +114,13 @@ func buildInCondition(column string, value interface{}) (string, []interface{}, 
 	return column + " IN (" + strings.Join(placeholders, ", ") + ")", values, nil
 }
 
+// convertSQLValue 使用 database/sql 的默认参数转换规则转换 value，供查询绑定参数使用。
 func convertSQLValue(value interface{}) (interface{}, error) {
 	return driver.DefaultParameterConverter.ConvertValue(value)
 }
 
-// BuildUpdateField builds the SET clause and bound values for an UPDATE.
+// BuildUpdateField 根据 field 构造 UPDATE 的 SET 子句和绑定参数。字段名会直接作为
+// SQL 片段插入，不要使用不可信输入；IsNull 会被生成为 SQL NULL。
 func BuildUpdateField(field map[string]interface{}) (fieldSQL string, vals []interface{}, err error) {
 	if len(field) == 0 {
 		return "", nil, fmt.Errorf("update fields cannot be empty")

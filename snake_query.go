@@ -6,22 +6,30 @@ import (
 	"strings"
 )
 
+// NullType 表示 SQL NULL 判断或更新值。
 type NullType byte
+
+// WhereType 表示 QuerySnake.Where 中各条件 map 的组合方式。
 type WhereType byte
 
 const (
 	_ NullType = iota
-	// IsNull the same as `is null`
+	// IsNull 用于生成 WHERE 的 IS NULL 条件，或 UPDATE 中的 SQL NULL 值。
 	IsNull
-	// IsNotNull the same as `is not null`
+	// IsNotNull 用于生成 WHERE 的 IS NOT NULL 条件。
 	IsNotNull
 
+	// Linker_AND 使用 AND 连接一个条件 map 中的各项。
 	Linker_AND WhereType = iota
+	// Linker_OR 使用 OR 连接一个条件 map 中的各项。
 	Linker_OR
+	// Linker_or_AND_or 使用 OR 连接每个 map 内的条件，再使用 AND 连接各 map；至少需要两个 map。
 	Linker_or_AND_or
+	// Linker_and_AND_or 使用 AND 连接第一个 map、使用 OR 连接第二个 map，再用 AND 连接两组；需要两个 map。
 	Linker_and_AND_or
 )
 
+// QuerySnake 通过链式 API 构造带参数的 SELECT 语句。
 type QuerySnake struct {
 	field       string
 	table       string
@@ -46,54 +54,82 @@ type joinClause struct {
 	params []interface{}
 }
 
+// NewQuerySnake 创建一个空的 SELECT 查询构造器。
 func NewQuerySnake() *QuerySnake {
 	return &QuerySnake{}
 }
 
+// Select 设置 SELECT 字段表达式，多个字段以逗号连接。字段表达式会直接拼入 SQL，不能传入不可信内容。
 func (p *QuerySnake) Select(fields ...string) *QuerySnake {
 	p.field = strings.Join(fields, ", ")
 	return p
 }
 
-// Field is kept as an alias for callers using the name from older examples.
+// Field 是 Select 的兼容别名，保留给旧代码使用。
 func (p *QuerySnake) Field(fields ...string) *QuerySnake {
 	return p.Select(fields...)
 }
 
+// Table 设置 FROM 表达式。该表达式会直接拼入 SQL，不能传入不可信内容。
+// 新代码也可以使用语义更明确的 From。
 func (p *QuerySnake) Table(table string) *QuerySnake {
 	p.table = table
 	return p
 }
 
-// LeftJoin accepts complete join fragments, or a table and ON condition pair.
-func (p *QuerySnake) LeftJoin(leftJoin ...string) *QuerySnake {
-	if len(leftJoin) == 2 && looksLikeJoinCondition(leftJoin[1]) {
-		p.leftJoin = []joinClause{{sql: strings.TrimSpace(leftJoin[0]) + " on " + strings.TrimSpace(leftJoin[1])}}
+// From 设置 SELECT 语句的 FROM 表达式，与 Table 等价；新查询建议使用 From。
+// 表达式会直接拼入 SQL，不能传入不可信内容。
+func (p *QuerySnake) From(table string) *QuerySnake {
+	return p.Table(table)
+}
+
+// LeftJoin 设置 LEFT JOIN 片段，或通过 table、ON 条件和参数添加关联。
+// 仅传字符串时支持旧用法：LeftJoin("event e", "e.device_id = d.id")；也可传入一个或多个不带 LEFT JOIN 前缀的 SQL 片段。
+// 绑定参数时使用 LeftJoin("event e", "e.device_id = d.id AND e.status = ?", 1)，每次参数化调用追加一个 JOIN。
+// 原始 SQL 片段会直接拼入语句，不能包含不可信输入。参数类型从 ...string 改为 ...interface{} 后，[]string... 展开调用需要转换为 []interface{}。
+func (p *QuerySnake) LeftJoin(leftJoin ...interface{}) *QuerySnake {
+	if len(leftJoin) == 0 {
+		p.leftJoin = nil
 		return p
 	}
-	p.leftJoin = make([]joinClause, 0, len(leftJoin))
-	for _, join := range leftJoin {
-		p.leftJoin = append(p.leftJoin, joinClause{sql: join})
+
+	table, tableIsString := leftJoin[0].(string)
+	if len(leftJoin) >= 3 && tableIsString {
+		condition, conditionIsString := leftJoin[1].(string)
+		if conditionIsString && strings.Contains(condition, "?") {
+			p.leftJoin = append(p.leftJoin, joinClause{
+				sql:    strings.TrimSpace(table) + " on " + strings.TrimSpace(condition),
+				params: append([]interface{}(nil), leftJoin[2:]...),
+			})
+			return p
+		}
+	}
+
+	fragments := make([]string, 0, len(leftJoin))
+	for _, item := range leftJoin {
+		fragment, ok := item.(string)
+		if !ok {
+			p.leftJoinErr = fmt.Errorf("带参数的 LeftJoin 需要 table、包含 ? 的 ON 条件和绑定值")
+			return p
+		}
+		fragments = append(fragments, fragment)
+	}
+
+	if len(fragments) == 2 && looksLikeJoinCondition(fragments[1]) {
+		p.leftJoin = []joinClause{{sql: strings.TrimSpace(fragments[0]) + " on " + strings.TrimSpace(fragments[1])}}
+		return p
+	}
+
+	p.leftJoin = make([]joinClause, 0, len(fragments))
+	for _, fragment := range fragments {
+		p.leftJoin = append(p.leftJoin, joinClause{sql: fragment})
 	}
 	return p
 }
 
-// LeftJoinOn adds a LEFT JOIN using an explicit table, ON condition, and
-// optional bound arguments for placeholders in the ON condition.
-func (p *QuerySnake) LeftJoinOn(table, condition string, args ...interface{}) *QuerySnake {
-	if strings.TrimSpace(table) == "" || strings.TrimSpace(condition) == "" {
-		p.leftJoinErr = fmt.Errorf("left join table and ON condition cannot be empty")
-		return p
-	}
-	p.leftJoin = append(p.leftJoin, joinClause{
-		sql:    strings.TrimSpace(table) + " on " + strings.TrimSpace(condition),
-		params: append([]interface{}(nil), args...),
-	})
-	return p
-}
-
-// LeftJoinOnWhere adds AND conditions to the JOIN's ON clause, preserving
-// unmatched rows from the left table. onArgs bind placeholders in onCondition.
+// LeftJoinOnWhere 添加一个 LEFT JOIN，并将 conditions 中的条件以 AND 追加到 ON 子句。
+// conditions 使用与 BuildAndOrWhere 相同的列名和操作符格式；onArgs 先绑定 onCondition 中的 ?，再绑定 map 条件值。
+// 右表条件放在 ON 中时，左表没有匹配记录的行仍会保留。
 func (p *QuerySnake) LeftJoinOnWhere(table, onCondition string, conditions map[string]interface{}, onArgs ...interface{}) *QuerySnake {
 	if strings.TrimSpace(table) == "" || strings.TrimSpace(onCondition) == "" {
 		p.leftJoinErr = fmt.Errorf("left join table and ON condition cannot be empty")
@@ -116,47 +152,51 @@ func (p *QuerySnake) LeftJoinOnWhere(table, onCondition string, conditions map[s
 	return p
 }
 
+// looksLikeJoinCondition 判断 value 是否像 LeftJoin 旧版双字符串用法中的 ON 条件。
 func looksLikeJoinCondition(value string) bool {
 	value = strings.ToLower(strings.TrimSpace(value))
 	return strings.Contains(value, "=") && !strings.Contains(value, " on ") &&
 		!strings.Contains(value, " join ")
 }
 
+// Where 设置外层 WHERE 条件及其组合方式。所需 map 数量由 whereType 决定，map key 遵循 BuildAndOrWhere 的格式。
 func (p *QuerySnake) Where(whereType WhereType, where ...map[string]interface{}) *QuerySnake {
 	p.where = where
 	p.whereType = whereType
 	return p
 }
 
+// GroupBy 设置 GROUP BY 表达式。表达式会直接拼入 SQL，不能传入不可信内容。
 func (p *QuerySnake) GroupBy(groupBy ...string) *QuerySnake {
 	p.groupBy = append([]string(nil), groupBy...)
 	return p
 }
 
+// Having 设置 HAVING 表达式，多个表达式以 AND 连接。表达式会直接拼入 SQL，不能传入不可信内容。
 func (p *QuerySnake) Having(having ...string) *QuerySnake {
 	p.having = append([]string(nil), having...)
 	return p
 }
 
+// Order 设置 ORDER BY 表达式。表达式会直接拼入 SQL，不能传入不可信内容；动态排序字段应使用白名单映射。
 func (p *QuerySnake) Order(order ...string) *QuerySnake {
 	p.order = append([]string(nil), order...)
 	return p
 }
 
-// Limit accepts int and int64 values so code using earlier releases can upgrade
-// without changing its pagination variables.
+// Limit 设置最多返回的行数，接受 int、int64 等 Go 整数类型；非整数错误由 BuildSqlE 返回。正数会生成 LIMIT，零或负数不生成 LIMIT。
 func (p *QuerySnake) Limit(limit interface{}) *QuerySnake {
 	p.limit, p.limitErr = integerValue(limit)
 	return p
 }
 
-// Offset accepts int and int64 values so code using earlier releases can upgrade
-// without changing its pagination variables.
+// Offset 设置 LIMIT 查询要跳过的行数，接受 int、int64 等 Go 整数类型；非整数错误由 BuildSqlE 返回。负数在构建时按零处理。
 func (p *QuerySnake) Offset(offset interface{}) *QuerySnake {
 	p.offset, p.offsetErr = integerValue(offset)
 	return p
 }
 
+// integerValue 将 Go 整数转为 int64；nil、非整数和超出 int64 范围的无符号整数会返回错误。
 func integerValue(value interface{}) (int64, error) {
 	reflected := reflect.ValueOf(value)
 	if !reflected.IsValid() {
@@ -177,6 +217,7 @@ func integerValue(value interface{}) (int64, error) {
 	}
 }
 
+// GetSql 返回最近一次成功构建的 SQL。BuildSql 或 BuildSqlE 尚未成功时会 panic。
 func (p *QuerySnake) GetSql() string {
 	if !p.isBuild {
 		panic("sql not build; call BuildSql or BuildSqlE first")
@@ -184,6 +225,7 @@ func (p *QuerySnake) GetSql() string {
 	return p.lastSql
 }
 
+// GetSqlParams 返回最近一次成功构建的绑定参数副本。BuildSql 或 BuildSqlE 尚未成功时会 panic。
 func (p *QuerySnake) GetSqlParams() []interface{} {
 	if !p.isBuild {
 		panic("sql not build; call BuildSql or BuildSqlE first")
@@ -191,8 +233,7 @@ func (p *QuerySnake) GetSqlParams() []interface{} {
 	return append([]interface{}(nil), p.lastParams...)
 }
 
-// BuildSql preserves the original fluent API. New code can use BuildSqlE to
-// handle invalid builder state without a panic.
+// BuildSql 构建 SELECT 语句并返回构造器，保留旧链式 API；查询无效时会 panic。需要处理构建错误时请使用 BuildSqlE。
 func (p *QuerySnake) BuildSql() *QuerySnake {
 	query, err := p.BuildSqlE()
 	if err != nil {
@@ -201,7 +242,7 @@ func (p *QuerySnake) BuildSql() *QuerySnake {
 	return query
 }
 
-// BuildSqlE builds the SELECT statement and returns validation errors.
+// BuildSqlE 构建 SELECT 语句；参数或条件无效时返回错误，不会 panic。
 func (p *QuerySnake) BuildSqlE() (*QuerySnake, error) {
 	p.isBuild = false
 	p.lastSql = ""
@@ -273,6 +314,7 @@ func (p *QuerySnake) BuildSqlE() (*QuerySnake, error) {
 	return p, nil
 }
 
+// buildWhere 根据 whereType 构建外层 WHERE 表达式。
 func (p *QuerySnake) buildWhere() (string, []interface{}, error) {
 	switch p.whereType {
 	case Linker_AND:
@@ -288,7 +330,7 @@ func (p *QuerySnake) buildWhere() (string, []interface{}, error) {
 	}
 }
 
-// buildComplexWhere builds (or-map) AND (or-map) ...
+// buildComplexWhere 使用 AND 连接两个或更多 OR 条件组。
 func (p *QuerySnake) buildComplexWhere(complexWhere ...map[string]interface{}) (string, []interface{}, error) {
 	if len(complexWhere) < 2 {
 		return "", nil, fmt.Errorf("OR-AND-OR conditions require at least two maps")
@@ -307,6 +349,7 @@ func (p *QuerySnake) buildComplexWhere(complexWhere ...map[string]interface{}) (
 	return strings.Join(whereSQLs, " and "), values, nil
 }
 
+// buildAndWhere 使用 AND 连接且只接受一个条件 map。
 func (p *QuerySnake) buildAndWhere(andWhere ...map[string]interface{}) (string, []interface{}, error) {
 	if len(andWhere) != 1 {
 		return "", nil, fmt.Errorf("AND conditions require exactly one map")
@@ -314,6 +357,7 @@ func (p *QuerySnake) buildAndWhere(andWhere ...map[string]interface{}) (string, 
 	return BuildAndOrWhere(andWhere[0], "and")
 }
 
+// buildOrdWhere 使用 OR 连接且只接受一个条件 map。
 func (p *QuerySnake) buildOrdWhere(orWhere ...map[string]interface{}) (string, []interface{}, error) {
 	if len(orWhere) != 1 {
 		return "", nil, fmt.Errorf("OR conditions require exactly one map")
@@ -321,7 +365,7 @@ func (p *QuerySnake) buildOrdWhere(orWhere ...map[string]interface{}) (string, [
 	return BuildAndOrWhere(orWhere[0], "or")
 }
 
-// buildAndOrOrWhere builds (AND-map) AND (OR-map).
+// buildAndOrOrWhere 使用 AND 连接一个 AND 条件组和一个 OR 条件组。
 func (p *QuerySnake) buildAndOrOrWhere(where ...map[string]interface{}) (string, []interface{}, error) {
 	if len(where) != 2 {
 		return "", nil, fmt.Errorf("AND-OR conditions require exactly two maps")

@@ -2,8 +2,42 @@ package snake
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 )
+
+func TestLeftJoinLegacyAndBoundArguments(t *testing.T) {
+	legacy, err := NewQuerySnake().
+		Select("d.id").
+		Table("device d").
+		LeftJoin("event e", "e.device_id = d.id").
+		BuildSqlE()
+	if err != nil {
+		t.Fatalf("build legacy LEFT JOIN: %v", err)
+	}
+	if got, want := legacy.GetSql(), "select d.id from device d left join event e on e.device_id = d.id"; got != want {
+		t.Fatalf("legacy SQL = %q, want %q", got, want)
+	}
+	if got := legacy.GetSqlParams(); len(got) != 0 {
+		t.Fatalf("legacy params = %#v, want none", got)
+	}
+
+	parameterized, err := NewQuerySnake().
+		Select("d.id").
+		Table("device d").
+		LeftJoin("event e", "e.device_id = d.id AND e.status = ?", 1).
+		Where(Linker_AND, map[string]interface{}{"d.tenant_id": 23}).
+		BuildSqlE()
+	if err != nil {
+		t.Fatalf("build parameterized LEFT JOIN: %v", err)
+	}
+	if got, want := parameterized.GetSql(), "select d.id from device d left join event e on e.device_id = d.id AND e.status = ? where (d.tenant_id = ?)"; got != want {
+		t.Fatalf("parameterized SQL = %q, want %q", got, want)
+	}
+	if got, want := parameterized.GetSqlParams(), []interface{}{1, int64(23)}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("parameterized params = %#v, want %#v", got, want)
+	}
+}
 
 func TestPageAnd(t *testing.T) {
 	var userId = 1

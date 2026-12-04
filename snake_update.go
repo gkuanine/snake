@@ -5,6 +5,7 @@ import (
 	"strings"
 )
 
+// UpdateSnake 通过链式 API 构造带参数的 UPDATE 语句。
 type UpdateSnake struct {
 	table      string
 	field      map[string]interface{}
@@ -14,27 +15,30 @@ type UpdateSnake struct {
 	isBuild    bool
 }
 
+// NewUpdateSnake 创建一个空的 UPDATE 语句构造器。
 func NewUpdateSnake() *UpdateSnake {
 	return &UpdateSnake{}
 }
 
+// Table 设置要更新的表。表表达式会直接拼入 SQL，不能传入不可信内容。
 func (p *UpdateSnake) Table(table string) *UpdateSnake {
 	p.table = table
 	return p
 }
 
+// Update 设置 SET 子句中的字段和值。字段名会直接拼入 SQL，不能使用不可信输入；字段值会作为绑定参数。
 func (p *UpdateSnake) Update(field map[string]interface{}) *UpdateSnake {
 	p.field = field
 	return p
 }
 
+// Where 设置 UPDATE 的 AND 条件。构建语句时至少需要一个条件，map key 遵循 BuildAndOrWhere 的格式。
 func (p *UpdateSnake) Where(where map[string]interface{}) *UpdateSnake {
 	p.where = where
 	return p
 }
 
-// BuildSql preserves the original fluent API. New code can use BuildSqlE to
-// handle invalid builder state without a panic.
+// BuildSql 构建 UPDATE 语句并返回构造器，保留旧链式 API；语句无效时会 panic。需要处理构建错误时请使用 BuildSqlE。
 func (p *UpdateSnake) BuildSql() *UpdateSnake {
 	update, err := p.BuildSqlE()
 	if err != nil {
@@ -43,7 +47,7 @@ func (p *UpdateSnake) BuildSql() *UpdateSnake {
 	return update
 }
 
-// BuildSqlE builds the UPDATE statement and returns validation errors.
+// BuildSqlE 构建 UPDATE 语句；参数或条件无效时返回错误，不会 panic。
 func (p *UpdateSnake) BuildSqlE() (*UpdateSnake, error) {
 	p.isBuild = false
 	p.lastSql = ""
@@ -71,6 +75,7 @@ func (p *UpdateSnake) BuildSqlE() (*UpdateSnake, error) {
 	return p, nil
 }
 
+// GetSql 返回最近一次成功构建的 SQL。BuildSql 或 BuildSqlE 尚未成功时会 panic。
 func (p *UpdateSnake) GetSql() string {
 	if !p.isBuild {
 		panic("sql not build; call BuildSql or BuildSqlE first")
@@ -78,6 +83,7 @@ func (p *UpdateSnake) GetSql() string {
 	return p.lastSql
 }
 
+// GetSqlParams 返回最近一次成功构建的绑定参数副本。BuildSql 或 BuildSqlE 尚未成功时会 panic。
 func (p *UpdateSnake) GetSqlParams() []interface{} {
 	if !p.isBuild {
 		panic("sql not build; call BuildSql or BuildSqlE first")
